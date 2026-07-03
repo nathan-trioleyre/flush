@@ -1,10 +1,7 @@
-use crate::interpreting::interpreter::Interpreter;
-use crate::interpreting::typing::Literal;
 use crate::lexing::lexer::Lexer;
 use crate::parsing::parser::Parser;
 use crate::parsing::typing::Statement;
 use ansi_term::Colour::{Blue, Red, Yellow};
-use std::collections::HashMap;
 use std::fs::{canonicalize, read_to_string};
 use std::path::PathBuf;
 
@@ -33,18 +30,13 @@ pub fn process_file_path(raw_file_path: &str) -> Result<PathBuf, String> {
     Ok(absolute_path)
 }
 
-pub fn run(
+pub fn run_vm(
     raw_file_path: &str,
-    cache: &mut Vec<PathBuf>,
-) -> Result<Option<HashMap<String, Literal>>, String> {
+) -> Result<(), String> {
     let file_path = process_file_path(raw_file_path)?;
 
-    if cache.contains(&file_path) {
-        return Ok(None);
-    }
-
     let file_content = match read_to_string(file_path.clone()) {
-        Ok(content) => content,
+        Ok(content) => Box::leak(content.into_boxed_str()) as &'static str,
         Err(e) => {
             return Err(format!(
                 "{}: Could not open file: {}",
@@ -54,7 +46,7 @@ pub fn run(
         }
     };
 
-    let mut lexer = Lexer::new(&file_content, file_path.clone());
+    let mut lexer = Lexer::new(file_content, file_path.clone());
     let tokens = match lexer.tokenize() {
         Ok(tokens) => tokens,
         Err(e) => return Err(e.to_string()),
@@ -66,15 +58,13 @@ pub fn run(
         Err(e) => return Err(e.to_string()),
     };
 
-    cache.push(file_path.clone());
+    let mut new_statements: Vec<Statement<'static>> = vec![];
 
-    let mut new_statements: Vec<Statement> = vec![];
+    for statement in statements {
+        if let Statement::Load(raw_path) = &statement {
+            let absolute_path = process_file_path(raw_path)?;
 
-    for statement in statements.clone() {
-        if let Statement::Load(raw_path) = statement.clone() {
-            let absolute_path = process_file_path(&raw_path)?;
-
-            if absolute_path == file_path || cache.contains(&absolute_path) {
+            if absolute_path == file_path {
                 println!(
                     "{}: Detected cycle import: {} is importing {} mutually",
                     Yellow.paint("[warning]"),
@@ -85,15 +75,72 @@ pub fn run(
             }
         }
 
-        new_statements.push(statement);
+        new_statements.push(statement.clone());
     }
 
-    let mut interpreter =
-        Interpreter::new(new_statements, file_path.clone(), cache, cache.len() == 1);
-
-    if let Err(e) = interpreter.interpret() {
+    let optimized_statements = crate::compiler::optimizer::Optimizer::optimize_program(new_statements);
+    let bytecode_func = crate::compiler::compiler::Compiler::compile_program(&optimized_statements, true)?;
+    let mut vm = crate::vm::vm::VM::new();
+    if let Err(e) = vm.run(std::rc::Rc::new(bytecode_func)) {
         return Err(format!("{}: {}", Red.paint("[error]"), e));
     }
 
-    Ok(Some(interpreter.get_stack()))
+    Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_vm_code(code: &str) -> crate::vm::vm::VM {
+        let file_path = PathBuf::from("target/test_vm_run.flush");
+        let leaked_code = Box::leak(code.to_string().into_boxed_str()) as &'static str;
+        let mut lexer = Lexer::new(leaked_code, file_path.clone());
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens, file_path.clone());
+        let statements = parser.parse().unwrap().clone();
+        let optimized_statements = crate::compiler::optimizer::Optimizer::optimize_program(statements);
+        let bytecode_func = crate::compiler::compiler::Compiler::compile_program(&optimized_statements, false).unwrap();
+        let mut vm = crate::vm::vm::VM::new();
+        vm.run(std::rc::Rc::new(bytecode_func)).unwrap();
+        vm
+    }
+
+    #[test]
+    fn test_vm_precedence() {
+        let vm = run_vm_code("
+            def a = 2 * 3 + 4
+            def b = 5 - 2 - 1
+            def c = 2 * (3 + 4)
+            def d = 5 - (2 - 1)
+        ");
+        let globals = vm.globals_map();
+        assert_eq!(globals.get("a").unwrap().to_string(), "10");
+        assert_eq!(globals.get("b").unwrap().to_string(), "2");
+        assert_eq!(globals.get("c").unwrap().to_string(), "14");
+        assert_eq!(globals.get("d").unwrap().to_string(), "4");
+    }
+
+    #[test]
+    fn test_vm_trig() {
+        let vm = run_vm_code("
+            def t = tan(0)
+            def at = atan(0)
+        ");
+        let globals = vm.globals_map();
+        assert_eq!(globals.get("t").unwrap().to_string(), "0");
+        assert_eq!(globals.get("at").unwrap().to_string(), "0");
+    }
+
+    #[test]
+    fn test_vm_string_cmp() {
+        let vm = run_vm_code("
+            def lt = \"a\" < \"b\"
+            def gt = \"abc\" > \"d\"
+        ");
+        let globals = vm.globals_map();
+        assert_eq!(globals.get("lt").unwrap().to_string(), "true");
+        assert_eq!(globals.get("gt").unwrap().to_string(), "false");
+    }
 }

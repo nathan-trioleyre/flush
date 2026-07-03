@@ -1,32 +1,31 @@
-use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Statement {
-    If(Expr, Vec<Box<Statement>>, Vec<Box<Statement>>), // if (...) { ... }
-    VarDef(String, Expr),                               // def user_id = ...
-    FuncDef(String, Vec<String>, Vec<Statement>),       // def factorial(...) { ... }
-    VarSet(String, Expr),                               // user_id = ...
-    IndexSet(Expr, Expr, Expr),                         // {}["name"] = marcello
-    Return(Expr),                                       // return ...
-    While(Expr, Vec<Box<Statement>>),                   // while (true) { ... }
-    For(String, Expr, Vec<Box<Statement>>),             // for (i in ...) { ... }
+pub enum Statement<'a> {
+    If(Expr<'a>, Vec<Box<Statement<'a>>>, Vec<Box<Statement<'a>>>), // if (...) { ... }
+    VarDef(&'a str, Expr<'a>),                               // def user_id = ...
+    FuncDef(&'a str, Vec<&'a str>, Vec<Statement<'a>>),       // def factorial(...) { ... }
+    VarSet(&'a str, Expr<'a>),                               // user_id = ...
+    IndexSet(Expr<'a>, Expr<'a>, Expr<'a>),                         // {}["name"] = marcello
+    Return(Expr<'a>),                                       // return ...
+    While(Expr<'a>, Vec<Box<Statement<'a>>>),                   // while (true) { ... }
+    For(&'a str, Expr<'a>, Vec<Box<Statement<'a>>>),             // for (i in ...) { ... }
     Break,                                              // break
-    Load(String),                                       // load "..."
-    Expr(Expr),
+    Load(&'a str),                                       // load "..."
+    Expr(Expr<'a>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Expr {
-    String(String),                          // "Hello, flush!"
+pub enum Expr<'a> {
+    String(&'a str),                          // "Hello, flush!"
     Int(i32),                                // -32
     Float(f64),                              // 18.25
     Boolean(bool),                           // false
-    Var(String),                             // userId
-    Call(String, Vec<Box<Expr>>),            // printLn(...)
-    List(Vec<Box<Expr>>),                    // [1, 2, 3]
-    Dictionnary(HashMap<String, Box<Expr>>), // { "key": "value" }
-    Index(Box<Expr>, Box<Expr>),             // [1, 2, 3, 4][0] or {"name": "flush"}["name"]
-    BinOp(BinOp, Box<Expr>, Box<Expr>),
+    Var(&'a str),                             // userId
+    Call(&'a str, Vec<Box<Expr<'a>>>),            // printLn(...)
+    List(Vec<Box<Expr<'a>>>),                    // [1, 2, 3]
+    Dictionnary(crate::hash::FastHashMap<&'a str, Box<Expr<'a>>>), // { "key": "value" }
+    Index(Box<Expr<'a>>, Box<Expr<'a>>),             // [1, 2, 3, 4][0] or {"name": "flush"}["name"]
+    BinOp(BinOp, Box<Expr<'a>>, Box<Expr<'a>>),
 }
 
 #[derive(Clone, Debug, PartialEq)]

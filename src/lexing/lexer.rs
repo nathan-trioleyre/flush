@@ -2,11 +2,10 @@ use super::typing::*;
 use crate::error::{FlushError, Result};
 use std::path::PathBuf;
 
-#[derive(Default)]
 pub struct Lexer<'a> {
     program: &'a str,
     file_path: PathBuf,
-    tokens: Vec<Token>,
+    tokens: Vec<Token<'a>>,
     position: usize,
     line: usize,
 }
@@ -22,24 +21,21 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn previous(&self) -> Option<char> {
-        self.program.chars().nth(self.position - 1)
-    }
-
     fn current(&self) -> Option<char> {
-        self.program.chars().nth(self.position)
+        self.program[self.position..].chars().next()
     }
 
     fn advance(&mut self) -> Option<char> {
-        self.position += 1;
-        self.previous()
+        let c = self.current()?;
+        self.position += c.len_utf8();
+        Some(c)
     }
 
     fn is_at_end(&self) -> bool {
         self.position >= self.program.len()
     }
 
-    fn push_token(&mut self, kind: TokenKind) {
+    fn push_token(&mut self, kind: TokenKind<'a>) {
         self.tokens.push(Token {
             line: self.line,
             kind,
@@ -47,33 +43,22 @@ impl<'a> Lexer<'a> {
     }
 
     fn skip_comment(&mut self) {
-        while !self.is_at_end() && self.advance() != Some('\n') {
-            self.position += 1;
-        }
-
+        while !self.is_at_end() && self.advance() != Some('\n') {}
         self.line += 1;
     }
 
     fn parse_string(&mut self) -> Result<()> {
-        let mut string = String::new();
+        let start = self.position;
 
         while !self.is_at_end() && self.current() != Some('"') {
-            match self.current() {
-                Some(character) => {
-                    if character == '\n' {
-                        return Err(FlushError(
-                            self.file_path.clone(),
-                            self.line,
-                            "Illegal newline in a string".to_string(),
-                        ));
-                    }
-
-                    string.push(character);
-                }
-                None => break,
-            };
-
-            self.position += 1;
+            if self.current() == Some('\n') {
+                return Err(FlushError(
+                    self.file_path.clone(),
+                    self.line,
+                    "Illegal newline in a string".to_string(),
+                ));
+            }
+            self.advance();
         }
 
         if self.current() != Some('"') {
@@ -84,53 +69,55 @@ impl<'a> Lexer<'a> {
             ));
         }
 
-        self.position += 1;
-        self.push_token(TokenKind::String(string));
+        let val = &self.program[start..self.position];
+        self.advance(); // consume closing quote
+        self.push_token(TokenKind::String(val));
 
         Ok(())
     }
 
-    fn parse_number(&mut self) {
-        let mut raw_number = String::from(self.previous().unwrap());
+    fn parse_number(&mut self, first_char: char) {
+        let start = self.position - first_char.len_utf8();
 
         while !self.is_at_end() {
-            let current = match self.current() {
+            let c = match self.current() {
                 Some(character) => character,
                 None => break,
             };
 
-            if current == '.' || current.is_ascii_digit() {
-                raw_number.push(current);
-                self.position += 1;
+            if c == '.' || c.is_ascii_digit() {
+                self.advance();
             } else {
                 break;
             }
         }
 
+        let raw_number = &self.program[start..self.position];
         match raw_number.parse::<i32>() {
             Ok(int) => self.push_token(TokenKind::Int(int)),
             Err(_) => self.push_token(TokenKind::Float(raw_number.parse::<f64>().unwrap())),
         }
     }
 
-    fn parse_identifier(&mut self) {
-        let mut identifier = String::from(self.previous().unwrap());
+    fn parse_identifier(&mut self, first_char: char) {
+        let start = self.position - first_char.len_utf8();
 
         while !self.is_at_end() {
-            let current = match self.current() {
+            let c = match self.current() {
                 Some(character) => character,
                 None => break,
             };
 
-            if current == '_' || current.is_ascii_alphanumeric() {
-                identifier.push(current);
-                self.position += 1;
+            if c == '_' || c.is_ascii_alphanumeric() {
+                self.advance();
             } else {
                 break;
             }
         }
 
-        let token = match identifier.as_str() {
+        let identifier = &self.program[start..self.position];
+
+        let token = match identifier {
             "if" => TokenKind::If,
             "else" => TokenKind::Else,
             "def" => TokenKind::Def,
@@ -142,7 +129,7 @@ impl<'a> Lexer<'a> {
             "load" => TokenKind::Load,
             "true" => TokenKind::Boolean(true),
             "false" => TokenKind::Boolean(false),
-            ident => TokenKind::Ident(ident.to_string()),
+            ident => TokenKind::Ident(ident),
         };
 
         self.push_token(token);
@@ -165,10 +152,10 @@ impl<'a> Lexer<'a> {
                 '/' => {
                     if self.current() == Some('=') {
                         self.push_token(TokenKind::Op(Op::Ne));
-                        self.position += 1;
+                        self.advance();
                     } else if self.current() == Some('/') {
                         self.push_token(TokenKind::Op(Op::FloorDiv));
-                        self.position += 1;
+                        self.advance();
                     } else {
                         self.push_token(TokenKind::Op(Op::Div))
                     }
@@ -178,7 +165,7 @@ impl<'a> Lexer<'a> {
                 '<' => {
                     if self.current() == Some('=') {
                         self.push_token(TokenKind::Op(Op::Le));
-                        self.position += 1;
+                        self.advance();
                     } else {
                         self.push_token(TokenKind::Op(Op::Lt));
                     }
@@ -186,7 +173,7 @@ impl<'a> Lexer<'a> {
                 '>' => {
                     if self.current() == Some('=') {
                         self.push_token(TokenKind::Op(Op::Ge));
-                        self.position += 1;
+                        self.advance();
                     } else {
                         self.push_token(TokenKind::Op(Op::Gt));
                     }
@@ -194,7 +181,7 @@ impl<'a> Lexer<'a> {
                 '=' => {
                     if self.current() == Some('=') {
                         self.push_token(TokenKind::Op(Op::Eq));
-                        self.position += 1;
+                        self.advance();
                     } else {
                         self.push_token(TokenKind::Assign);
                     }
@@ -202,8 +189,8 @@ impl<'a> Lexer<'a> {
                 '"' => self.parse_string()?,
                 '#' => self.skip_comment(),
                 '\n' => self.line += 1,
-                _ if character.is_ascii_digit() => self.parse_number(),
-                '_' | _ if character.is_ascii_alphanumeric() => self.parse_identifier(),
+                _ if character.is_ascii_digit() => self.parse_number(character),
+                '_' | _ if character.is_ascii_alphanumeric() => self.parse_identifier(character),
                 _ => (),
             };
         }
@@ -211,11 +198,11 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
-    pub fn tokenize(&mut self) -> Result<&Vec<Token>> {
+    pub fn tokenize(&mut self) -> Result<Vec<Token<'a>>> {
         while !self.is_at_end() {
             self.parse_token()?;
         }
 
-        Ok(&self.tokens)
+        Ok(std::mem::take(&mut self.tokens))
     }
 }

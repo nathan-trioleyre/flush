@@ -1,5 +1,5 @@
 #[derive(Clone, Debug, PartialEq)]
-pub enum TokenKind {
+pub enum TokenKind<'a> {
     LParen,         // (
     RParen,         // )
     LBrace,         // {
@@ -17,11 +17,11 @@ pub enum TokenKind {
     In,             // in
     Break,          // break
     Load,           // load
-    String(String), // "Hello, World!"
+    String(&'a str), // "Hello, World!"
     Int(i32),       // 42
     Float(f64),     // 3.14
     Boolean(bool),  // false
-    Ident(String),  // user
+    Ident(&'a str),  // user
     Op(Op),         // + - * / % < > == /= <= >=
     Assign,         // =
 }
@@ -44,7 +44,7 @@ pub enum Op {
 }
 
 #[derive(Clone, Debug)]
-pub struct Token {
+pub struct Token<'a> {
     pub line: usize,
-    pub kind: TokenKind,
+    pub kind: TokenKind<'a>,
 }
